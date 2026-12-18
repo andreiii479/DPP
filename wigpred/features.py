@@ -1,6 +1,14 @@
-# Tinta (sectiunea 3.4 din documentatie):
-#   r(i, t+1) = ln(P(i, t+1) / P(i, t))
-#   y(i, t)   = r(i, t+1) - media r(j, t+1) peste actiunile din setul de date din ziua t
+# Tinta (sectiunea 3.4 din documentatie, cu orizont configurabil):
+#   r(i, t)   = randamentul logaritmic al actiunii i pe orizontul ales, pornind din ziua t
+#   y(i, t)   = r(i, t) - media r(j, t) peste actiunile din setul de date din ziua t
+#
+# Doua variante (config/wigpred.yaml -> target):
+#   close_to_close, h zile: ln(close t+h / close t)        (varianta initiala, h = 1)
+#   open_to_open,   h zile: ln(open t+1+h / open t+1)      (cumparam la deschiderea de a doua zi,
+#                                                           ca in backtest; h = 5 -> open t+1 .. open t+6)
+#
+# target_end = ziua in care se afla ultimul pret din tinta. Tinta devine cunoscuta abia atunci,
+# deci la antrenare avem voie sa folosim doar randurile cu target_end inainte de perioada prezisa.
 # Toate variabilele de intrare folosesc doar date pana in ziua t (inclusiv).
 
 import numpy as np
@@ -113,13 +121,41 @@ def demean_target(df):
     return df
 
 
-def build_dataset(panel, bench_close, cfg, use_tradable=True):
+def forward_returns(panel, kind="close_to_close", horizon=1):
 
-    # Calculam randamentul pentru urmatoarea zi. Exista doar daca actiunea a
-    # tranzactionat si azi, si in ziua urmatoare de bursa (altfel pretul e gol),
-    # deci nu se calculeaza niciodata peste mai multe zile
-    forward_return = np.log(
-        panel.close.shift(-1) / panel.close
+    # Randamentul pe orizontul ales si ziua in care devine cunoscut (target_end).
+    # Preturile sunt goale in zilele fara tranzactii, deci randamentul exista doar
+    # daca actiunea a tranzactionat exact in zilele de inceput si de sfarsit
+    calendar = panel.close.index
+
+    if kind == "close_to_close":
+        start = panel.close
+        end = panel.close.shift(-horizon)
+        end_offset = horizon
+    elif kind == "open_to_open":
+        start = panel.open.shift(-1)
+        end = panel.open.shift(-(1 + horizon))
+        end_offset = 1 + horizon
+    else:
+        raise ValueError(f"Tip de tinta necunoscut: {kind}")
+
+    forward_return = np.log(end / start)
+
+    # target_end pentru fiecare zi din calendar (gol daca iese din calendar)
+    positions = np.arange(len(calendar)) + end_offset
+    end_dates = pd.Series(pd.NaT, index=calendar, dtype="datetime64[ns]")
+    inside = positions < len(calendar)
+    end_dates[inside] = calendar[positions[inside]]
+
+    return forward_return, end_dates
+
+
+def build_dataset(panel, bench_close, cfg, use_tradable=True, target=None):
+
+    # Calculam randamentul viitor (tinta). Implicit: close t -> close t+1
+    target = target or {"type": "close_to_close", "horizon": 1}
+    forward_return, end_dates = forward_returns(
+        panel, target["type"], target["horizon"]
     )
 
     # Selectam actiunile tranzactionate
@@ -151,6 +187,9 @@ def build_dataset(panel, bench_close, cfg, use_tradable=True):
     })
 
     df = df.reset_index()
+
+    # Ziua in care tinta devine cunoscuta (folosita la walk-forward)
+    df["target_end"] = df["date"].map(end_dates)
 
     # Eliminam randurile care au valori lipsa la indicatori
     columns = feature_columns(df)

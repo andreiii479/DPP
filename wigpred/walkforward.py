@@ -23,11 +23,11 @@ def training_rows(ds, month_start):
     if len(train) == 0:
         return train
 
-    last_day = train["date"].max()
-
-    # Scoatem ultima zi: tinta ei foloseste pretul din prima zi a lunii prezise,
-    # care nu e cunoscut in momentul antrenarii
-    train = train[train["date"] < last_day]
+    # Pastram doar randurile a caror tinta e cunoscuta inainte de luna prezisa
+    # (target_end < month_start). Cu tinta pe o zi se scoate ultima zi, cu tinta
+    # pe 5 zile de la open t+1 se scot ultimele 6 zile. Altfel modelul ar invata
+    # din preturi pe care, in realitate, inca nu le cunoaste
+    train = train[train["target_end"] < month_start]
     train = train.dropna(subset=["target"])
 
     return train

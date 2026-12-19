@@ -19,7 +19,7 @@ import market_data as md
 from wigpred import backtest as bt
 from wigpred.evaluate import metrics
 from wigpred.features import build_dataset, feature_columns
-from wigpred.models.models import REGISTRY, create_model
+from wigpred.models.models import REGISTRY, available_models, create_model
 from wigpred.walkforward import monthly_metrics, summary_by_split, walk_forward
 
 
@@ -53,7 +53,7 @@ def cmd_compare(cfg: dict, on: str) -> None:
     print(f"[compare] antrenare: {len(train)} randuri | evaluare pe '{on}': {len(evald)} randuri")
 
     rows = []
-    for name in REGISTRY:
+    for name in available_models():
         params = cfg["model"]["params"].get(name, {})
         model = create_model(name, cols, params, seed=cfg["seed"]).fit(train)
         m = metrics(evald.assign(pred=model.predict(evald)))
@@ -86,9 +86,10 @@ def cmd_walkforward(cfg: dict, models: list[str], include_test: bool) -> None:
     end = wf_end(cfg, include_test)
     out = Path(cfg["output_dir"])
     for name in models:
-        print(f"[walkforward] {name}: {wf['start']} -> {end}, reantrenare la {wf['retrain_every']} luni")
+        every = wf.get("retrain_every_for", {}).get(name, wf["retrain_every"])
+        print(f"[walkforward] {name}: {wf['start']} -> {end}, reantrenare la {every} luni")
         preds = walk_forward(ds, name, cols, cfg["model"]["params"].get(name, {}),
-                             wf["start"], end, wf["retrain_every"], seed=cfg["seed"], verbose=False)
+                             wf["start"], end, every, seed=cfg["seed"], verbose=False)
         preds.to_parquet(out / f"wf_{name}_predictions.parquet", index=False)
         monthly = monthly_metrics(preds)
         monthly.to_csv(out / f"wf_{name}_monthly.csv", index=False)

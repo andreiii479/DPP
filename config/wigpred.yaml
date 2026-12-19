@@ -21,6 +21,17 @@ model:
       learning_rate: 0.03
       num_leaves: 15
       max_depth: 4
+    gru:
+      lookback: 40             # cate sesiuni din trecut vede reteaua
+      hidden: 32
+      n_seeds: 3               # media a 3 retele antrenate cu seed-uri diferite
+    cnn:
+      lookback: 40
+      hidden: 32
+      n_seeds: 3
+    mlp:
+      hidden: 64
+      n_seeds: 3
 
 seed: 42
 
@@ -28,7 +39,11 @@ walk_forward:
   start: "2015-01-01"          # prima luna prezisa (antrenarea foloseste tot ce e inainte)
   end: null                    # null = sfarsitul perioadei "validation"; cu --include-test merge pana la final
   retrain_every: 1             # reantrenare la fiecare N luni
-  models: [ridge, lightgbm]
+  retrain_every_for:           # exceptii pe model (retelele se antreneaza mult mai greu)
+    gru: 12
+    cnn: 12
+    mlp: 12
+  models: [ridge, lightgbm]    # retelele se ruleaza separat: walkforward --model gru|cnn|mlp
 
 backtest:
   top_n: 10                    # cate actiuni cumparam in fiecare zi

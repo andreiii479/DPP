@@ -1,0 +1,41 @@
+# Configurarea partii de backend (wigpred). Datele se citesc prin market_data.py.
+
+output_dir: output             # aici se salveaza setul de date si rezultatele (nu se urca pe git)
+
+data:
+  benchmark: wig20             # indicele pentru variabila bench_ret (fisier din data/indices/daily/)
+  use_tradable: true           # folosim filtrul de lichiditate din market_data.tradable()
+
+target:
+  type: open_to_open           # open_to_open (de la open t+1) | close_to_close (varianta initiala)
+  horizon: 5                   # cate zile: 5 = open t+1 -> open t+6; close_to_close cu 1 = varianta initiala
+
+features:
+  return_windows: [1, 5, 20]
+  vol_window: 20
+  volume_window: 20
+  ma_windows: [20, 50]
+
+model:
+  params:
+    ridge:
+      alpha: 1.0
+    lightgbm:
+      n_estimators: 300
+      learning_rate: 0.03
+      num_leaves: 15
+      max_depth: 4
+
+seed: 42
+
+walk_forward:
+  start: "2015-01-01"          # prima luna prezisa (antrenarea foloseste tot ce e inainte)
+  end: null                    # null = sfarsitul perioadei "validation"; cu --include-test merge pana la final
+  retrain_every: 1             # reantrenare la fiecare N luni
+  models: [ridge, lightgbm]
+
+backtest:
+  top_n: 10                    # cate actiuni detinem
+  hold_rank: 20                # o actiune ramane in portofoliu cat timp e in top 20 (10 = top 10 refacut zilnic)
+  cost_bps: [10, 20]           # costuri pe tranzactie testate, in puncte de baza (10 = 0.1%)
+  benchmark: wig20tr           # indicele de comparatie (din data/indices/daily/)

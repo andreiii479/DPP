@@ -15,3 +15,6 @@ equity = pd.read_csv(OUTPUT / f"backtest_{model}_{cost}bps_equity.csv",
 )
 
 st.line_chart(equity)
+
+summary = pd.read_csv(OUTPUT / f"backtest_{model}_summary.csv")
+st.dataframe(summary)

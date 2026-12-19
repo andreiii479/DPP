@@ -1,7 +1,19 @@
 """Linia de comanda a partii de backend. Se ruleaza din radacina proiectului:
+
+    python -m wigpred features             # tinta + variabile -> output/dataset.parquet
+    python -m wigpred compare              # antrenare pe "train", evaluare pe "validation"
+    python -m wigpred compare --on test    # evaluare pe "test" (doar la final!)
+    python -m wigpred walkforward          # reantrenare lunara -> predictii + IC pe fiecare luna
+    python -m wigpred backtest             # top N actiuni pe zi vs equal-weight vs WIG20
+    python -m wigpred predict              # clasamentul actiunilor pentru ultima zi din date
+    python -m wigpred run --name proba     # toate de mai sus + salvarea experimentului in experiments/
+    (walkforward, backtest si run accepta --model ridge|lightgbm si --include-test)
+
 Perioadele train / validation / test sunt cele din market_data.SPLITS.
 """
 import argparse
+import shutil
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -9,6 +21,8 @@ import yaml
 
 import market_data as md
 from wigpred import backtest as bt
+from wigpred.experiment import finish_experiment, start_experiment
+from wigpred.predict import latest_predictions
 from wigpred.evaluate import metrics
 from wigpred.features import build_dataset, feature_columns
 from wigpred.models.models import REGISTRY, create_model
@@ -145,12 +159,51 @@ def cmd_backtest(cfg: dict, models: list[str]) -> None:
               f"backtest_{name}_summary.csv")
 
 
+def cmd_predict(cfg: dict) -> None:
+    ds = load_dataset(cfg)
+    name = cfg["predict"]["model"]
+    result = latest_predictions(ds, name, cfg["model"]["params"].get(name, {}), seed=cfg["seed"])
+    out = Path(cfg["output_dir"]) / "latest_predictions.csv"
+    result.to_csv(out, index=False)
+    day = result["date"].iloc[0]
+    print(f"[predict] {name}: {len(result)} actiuni pentru {day:%Y-%m-%d}, "
+          f"antrenat pe tintele cunoscute pana la {result['trained_until'].iloc[0]:%Y-%m-%d}")
+    print("  primele 10: " + ", ".join(result["ticker"].head(10)))
+    print(f"[predict] salvat in {out}")
+
+
+def cmd_run(cfg: dict, models: list[str], include_test: bool, name: str) -> None:
+    out = Path(cfg["output_dir"])
+    # pornim de la un folder output/ gol, ca experimentul sa contina doar rezultatele de acum
+    for path in out.glob("*"):
+        if path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+
+    folder, info = start_experiment(cfg, name, "python -m wigpred " + " ".join(sys.argv[1:]))
+    print(f"[run] experiment: {folder}")
+
+    cmd_features(cfg)
+    cmd_compare(cfg, "validation")
+    cmd_walkforward(cfg, models, include_test)
+    cmd_backtest(cfg, models)
+    cmd_predict(cfg)
+
+    target = f"{cfg['target']['type']}_{cfg['target']['horizon']}d"
+    finish_experiment(folder, info, out, extra={"models": models, "include_test": include_test,
+                                                "target": target})
+    print(f"[run] rezultatele sunt in {out}/ si salvate in {folder}/")
+    print("[run] comparatia tuturor rularilor: experiments/index.csv")
+
+
 def main():
     p = argparse.ArgumentParser(prog="python -m wigpred")
-    p.add_argument("command", choices=["features", "compare", "walkforward", "backtest"])
+    p.add_argument("command", choices=["features", "compare", "walkforward", "backtest", "predict", "run"])
     p.add_argument("--on", default="validation", choices=["validation", "test"])
     p.add_argument("--model", choices=list(REGISTRY), help="un singur model (implicit: cele din config)")
     p.add_argument("--include-test", action="store_true", help="walk-forward si pe perioada de test")
+    p.add_argument("--name", default="rulare", help="numele experimentului (pentru run)")
     p.add_argument("--config", default="config/wigpred.yaml")
     args = p.parse_args()
 
@@ -162,8 +215,12 @@ def main():
         cmd_compare(cfg, args.on)
     elif args.command == "walkforward":
         cmd_walkforward(cfg, models, args.include_test)
-    else:
+    elif args.command == "backtest":
         cmd_backtest(cfg, models)
+    elif args.command == "predict":
+        cmd_predict(cfg)
+    else:
+        cmd_run(cfg, models, args.include_test, args.name)
 
 
 if __name__ == "__main__":

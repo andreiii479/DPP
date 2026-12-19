@@ -1,12 +1,4 @@
 """Linia de comanda a partii de backend. Se ruleaza din radacina proiectului:
-
-    python -m wigpred features             # tinta + variabile -> output/dataset.parquet
-    python -m wigpred compare              # antrenare pe "train", evaluare pe "validation"
-    python -m wigpred compare --on test    # evaluare pe "test" (doar la final!)
-    python -m wigpred walkforward          # reantrenare lunara -> predictii + IC pe fiecare luna
-    python -m wigpred backtest             # top N actiuni pe zi vs equal-weight vs WIG20
-    (walkforward si backtest accepta --model ridge|lightgbm si --include-test)
-
 Perioadele train / validation / test sunt cele din market_data.SPLITS.
 """
 import argparse
@@ -33,12 +25,13 @@ def load_config(path: str) -> dict:
 def cmd_features(cfg: dict) -> None:
     panel = md.load_stocks()
     bench = md.load_index(cfg["data"]["benchmark"])["close"]
-    ds = build_dataset(panel, bench, cfg["features"], cfg["data"]["use_tradable"])
+    ds = build_dataset(panel, bench, cfg["features"], cfg["data"]["use_tradable"], cfg["target"])
     out = Path(cfg["output_dir"]) / "dataset.parquet"
     ds.to_parquet(out, index=False)
     print(f"[features] {ds['ticker'].nunique()} actiuni, {len(ds)} randuri, "
           f"{ds['date'].min().date()} -> {ds['date'].max().date()}")
     print(f"[features] pe perioade: {ds['split'].value_counts().to_dict()}")
+    print(f"[features] tinta: {cfg['target']['type']}, {cfg['target']['horizon']} zile")
     print(f"[features] variabile: {feature_columns(ds)}")
     print(f"[features] salvat in {out}")
 
@@ -49,7 +42,10 @@ def cmd_compare(cfg: dict, on: str) -> None:
         raise SystemExit("Lipseste output/dataset.parquet. Ruleaza intai: python -m wigpred features")
     ds = pd.read_parquet(path).dropna(subset=["target"])
     cols = feature_columns(ds)
-    train, evald = ds[ds["split"] == "train"], ds[ds["split"] == on]
+    # la antrenare folosim doar tintele cunoscute inainte de perioada evaluata
+    eval_start = pd.Timestamp(md.SPLITS[on][0])
+    train = ds[(ds["split"] == "train") & (ds["target_end"] < eval_start)]
+    evald = ds[ds["split"] == on]
     print(f"[compare] antrenare: {len(train)} randuri | evaluare pe '{on}': {len(evald)} randuri")
 
     rows = []
@@ -116,23 +112,37 @@ def cmd_backtest(cfg: dict, models: list[str]) -> None:
         print("[backtest] nu gasesc data/rates/wibor3m.csv, Sharpe fara randamentul fara risc")
         rf = None
 
+    costs = b["cost_bps"] if isinstance(b["cost_bps"], list) else [b["cost_bps"]]
+    hold_rank = b.get("hold_rank") or b["top_n"]
+
     for name in models:
         path = out / f"wf_{name}_predictions.parquet"
         if not path.exists():
             raise SystemExit(f"Lipseste {path}. Ruleaza intai: python -m wigpred walkforward --model {name}")
         preds = pd.read_parquet(path)
-        daily = bt.run_backtest(preds, panel, bench, b["top_n"], b["cost_bps"])
-        daily.to_csv(out / f"backtest_{name}_daily.csv")
-        bt.equity_curves(daily).to_csv(out / f"backtest_{name}_equity.csv")
-        summ = bt.summary(daily, rf)
-        summ.to_csv(out / f"backtest_{name}_summary.csv", index=False)
-        print(f"[backtest] {name}: top {b['top_n']}, cost {b['cost_bps']} bps, "
-              f"{daily.index.min():%Y-%m-%d} -> {daily.index.max():%Y-%m-%d}")
-        for _, r in summ.iterrows():
-            print(f"  {r['portfolio']:15s} total={r['total_return']:+8.1%}  anual={r['cagr']:+6.1%}  "
-                  f"vol={r['volatility']:5.1%}  Sharpe={r['sharpe']:+.2f}  max_drawdown={r['max_drawdown']:+.1%}")
-        print(f"  in medie se schimba {daily['turnover'].mean() / 2:.0%} din portofoliu in fiecare zi")
-        print(f"[backtest] salvat: backtest_{name}_daily.csv, backtest_{name}_equity.csv, backtest_{name}_summary.csv")
+        print(f"[backtest] {name}: cumparam top {b['top_n']}, pastram cat timp e in top {hold_rank}")
+
+        summaries = []
+        for cost in costs:
+            daily = bt.run_backtest(preds, panel, bench, b["top_n"], cost, hold_rank)
+            daily.to_csv(out / f"backtest_{name}_{cost}bps_daily.csv")
+            bt.equity_curves(daily).to_csv(out / f"backtest_{name}_{cost}bps_equity.csv")
+            summ = bt.summary_by_period(daily, rf).assign(cost_bps=cost)
+            summaries.append(summ)
+
+            print(f"  cost {cost} bps, {daily.index.min():%Y-%m-%d} -> {daily.index.max():%Y-%m-%d}, "
+                  f"se schimba in medie {daily['turnover'].mean() / 2:.0%} din portofoliu pe zi")
+            for period, part in summ.groupby("period", sort=False):
+                cells = []
+                for _, r in part.iterrows():
+                    if r["portfolio"] == "strategy_gross":
+                        continue
+                    cells.append(f"{r['portfolio']} {r['cagr']:+6.1%} (Sharpe {r['sharpe']:+.2f})")
+                print(f"    {period:15s} " + " | ".join(cells))
+
+        pd.concat(summaries, ignore_index=True).to_csv(out / f"backtest_{name}_summary.csv", index=False)
+        print(f"[backtest] salvat: backtest_{name}_<cost>bps_daily.csv, backtest_{name}_<cost>bps_equity.csv, "
+              f"backtest_{name}_summary.csv")
 
 
 def main():

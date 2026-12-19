@@ -53,20 +53,40 @@ def portfolio_returns(weights, asset_ret, cost_bps):
     })
 
 
-def top_n_weights(pred_wide, valid, n):
+def top_n_weights(pred_wide, valid, n, hold_rank=None):
+    # Regula de selectie, ca sa nu schimbam portofoliul in fiecare zi:
+    #   - o actiune detinuta ramane in portofoliu cat timp e in top hold_rank (ex. 20);
+    #   - locurile libere se completeaza cu cele mai bune actiuni, pana la n (ex. 10).
+    # Cu hold_rank = n se obtine varianta initiala: top n refacut in fiecare zi.
+    hold_rank = hold_rank or n
+
     # Pastram doar actiunile care pot fi cumparate
     predictions = pred_wide.where(valid)
 
-    # Ordonam actiunile dupa predictii
+    # Ordonam actiunile dupa predictii (1 = cea mai buna)
     ranks = predictions.rank(axis=1, ascending=False, method="first")
 
-    # Alegem primele n actiuni
-    selected = ranks <= n
+    weights = pd.DataFrame(0.0, index=ranks.index, columns=ranks.columns)
+    held = []
 
-    # Acordam aceeasi pondere fiecarei actiuni
-    weights = selected.div(selected.sum(axis=1), axis=0)
+    for day in ranks.index:
+        day_ranks = ranks.loc[day]
 
-    return weights.fillna(0.0)
+        # Vindem actiunile care au iesit din top hold_rank (sau nu mai pot fi tranzactionate)
+        held = [t for t in held if day_ranks[t] <= hold_rank]
+
+        # Completam pana la n cu cele mai bune actiuni pe care nu le avem deja
+        for ticker in day_ranks.dropna().sort_values().index:
+            if len(held) >= n:
+                break
+            if ticker not in held:
+                held.append(ticker)
+
+        # Acordam aceeasi pondere fiecarei actiuni detinute
+        if held:
+            weights.loc[day, held] = 1.0 / len(held)
+
+    return weights
 
 
 def equal_weights(pred_wide, valid):
@@ -79,7 +99,7 @@ def equal_weights(pred_wide, valid):
     return weights.fillna(0.0)
 
 
-def run_backtest(preds, panel, bench_ret, top_n=10, cost_bps=10.0):
+def run_backtest(preds, panel, bench_ret, top_n=10, cost_bps=10.0, hold_rank=None):
 
     # Transformam predictiile intr-un tabel cu date si actiuni
     calendar = panel.close.index
@@ -107,7 +127,7 @@ def run_backtest(preds, panel, bench_ret, top_n=10, cost_bps=10.0):
     valid = valid[active]
 
     # Calculam rezultatele strategiei principale
-    weights = top_n_weights(pred_wide, valid, top_n)
+    weights = top_n_weights(pred_wide, valid, top_n, hold_rank)
     strategy = portfolio_returns(weights, asset_ret, cost_bps)
 
     # Calculam rezultatele unui portofoliu cu ponderi egale
@@ -206,6 +226,24 @@ def summary(daily, rf=None):
     ] = daily["turnover"].mean()
 
     return df
+
+
+def summary_by_period(daily, rf=None, min_days=20):
+    # Indicatorii pe toata perioada si separat pe train / validation / test
+    # (alegem varianta dupa validation; test se ruleaza o singura data, la final).
+    # Sarim peste perioadele mai scurte de o luna: ultimele randamente se realizeaza
+    # cu doua zile dupa semnal si pot cadea in perioada urmatoare, iar cateva zile
+    # anualizate dau cifre fara sens
+    tables = [summary(daily, rf).assign(period="toata perioada")]
+
+    for name, (start, end) in md.SPLITS.items():
+        part = daily.loc[start:end]
+        if len(part) >= min_days:
+            tables.append(summary(part, rf).assign(period=name))
+
+    result = pd.concat(tables, ignore_index=True)
+    columns = ["period"] + [c for c in result.columns if c != "period"]
+    return result[columns]
 
 
 def equity_curves(daily):

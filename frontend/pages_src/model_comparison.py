@@ -10,3 +10,12 @@ st.subheader("Validation testing", anchor = False)
 
 df = pd.read_csv(OUTPUT / "compare_validation.csv")
 st.dataframe(df)
+
+st.subheader("Validation testing", anchor = False)
+
+model = st.selectbox("Model", ["lightgbm", "ridge"])
+
+wf = pd.read_csv(OUTPUT / f"wf_{model}_summary.csv")
+periods = wf["period"].unique().tolist()
+period = st.selectbox("Period", periods)
+st.dataframe(wf[wf["period"] == period])

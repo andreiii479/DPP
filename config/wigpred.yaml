@@ -39,3 +39,6 @@ backtest:
   hold_rank: 20                # o actiune ramane in portofoliu cat timp e in top 20 (10 = top 10 refacut zilnic)
   cost_bps: [10, 20]           # costuri pe tranzactie testate, in puncte de baza (10 = 0.1%)
   benchmark: wig20tr           # indicele de comparatie (din data/indices/daily/)
+
+predict:
+  model: lightgbm              # modelul folosit pentru clasamentul de azi (python -m wigpred predict)

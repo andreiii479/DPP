@@ -12,7 +12,6 @@ pages = {
         st.Page("pages_src/cookies.py", title="Cookies", icon = "🍪"),
         st.Page("pages_src/numdle.py", title="Numdle", icon = "🔢"),
         st.Page("pages_src/snake.py", title="Python", icon = "🐍"),
-        st.Page("pages_src/about_us.py", title="About Us", icon = "❓"),
     ],
 }
 

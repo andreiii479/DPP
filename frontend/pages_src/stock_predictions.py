@@ -1,8 +1,6 @@
-from pathlib import Path
 import streamlit as st
 import pandas as pd
-
-OUTPUT = Path(__file__).resolve().parents[2] / "output"
+from pages_src.model_files import OUTPUT, find_models
 
 st.title("Stock Predictions", anchor = False, text_alignment = "center")
 
@@ -14,7 +12,7 @@ st.dataframe(df, hide_index = True)
 
 st.subheader("Predicted vs Actual", anchor = False)
 
-model = st.selectbox("Model", ["lightgbm", "ridge"])
+model = st.selectbox("Model", find_models("wf_*_predictions.parquet"))
 
 preds = pd.read_parquet(OUTPUT / f"wf_{model}_predictions.parquet")
 ticker = st.selectbox("Ticker", sorted(preds["ticker"].unique()))

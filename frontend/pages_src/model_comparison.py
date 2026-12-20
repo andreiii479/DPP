@@ -11,7 +11,7 @@ st.subheader("Validation testing", anchor = False)
 df = pd.read_csv(OUTPUT / "compare_validation.csv")
 st.dataframe(df)
 
-st.subheader("Walf-Forward testing", anchor = False)
+st.subheader("Walk-Forward testing", anchor = False)
 
 model = st.selectbox("Model", ["lightgbm", "ridge"])
 

@@ -1,1 +1,1 @@
-Hai baieti la munca ca mai avem 3 zile
+HAI SA BAGAM SHAORMA DE LA FRANCO!!!!!
